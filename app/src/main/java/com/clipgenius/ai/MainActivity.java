@@ -369,58 +369,73 @@ public class MainActivity extends Activity {
             int resultCode,
             Intent data
     ) {
-
         super.onActivityResult(requestCode, resultCode, data);
 
-        if (requestCode == PICK_VIDEO &&
-                resultCode == RESULT_OK &&
-                data != null) {
+        if (requestCode != PICK_VIDEO ||
+                resultCode != RESULT_OK ||
+                data == null ||
+                data.getData() == null) {
+            return;
+        }
 
-            selectedUri = data.getData();
+        selectedUri = data.getData();
+        durationMs = 0;
 
-            try {
-                getContentResolver().takePersistableUriPermission(
-                        selectedUri,
-                        Intent.FLAG_GRANT_READ_URI_PERMISSION
-                );
-            } catch (Exception ignored) {
-            }
+        try {
+            getContentResolver().takePersistableUriPermission(
+                    selectedUri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION
+            );
+        } catch (Exception ignored) {
+        }
 
-            try {
-                MediaMetadataRetriever retriever =
-                        new MediaMetadataRetriever();
+        exportButton.setEnabled(false);
+        transcribeButton.setEnabled(false);
+        status.setText("Loading video...");
 
-                retriever.setDataSource(this, selectedUri);
+        try {
+            videoView.stopPlayback();
 
-                String d = retriever.extractMetadata(
-                        MediaMetadataRetriever.METADATA_KEY_DURATION
-                );
-
-                durationMs = d == null
-                        ? 0
-                        : Long.parseLong(d);
-
-                retriever.release();
-
-                videoView.setVideoURI(selectedUri);
-                videoView.start();
-
-                exportButton.setEnabled(true);
-                transcribeButton.setEnabled(true);
-
-                status.setText(
-                        "Video ready · " + formatTime(durationMs)
-                );
-
-            } catch (Exception e) {
-
-                status.setText(
-                        "Could not open this video: " + e.getMessage()
-                );
-
+            videoView.setOnErrorListener((mp, what, extra) -> {
+                durationMs = 0;
                 exportButton.setEnabled(false);
                 transcribeButton.setEnabled(false);
-            }
+                status.setText(
+                        "Video playback failed. Try a standard MP4 video."
+                );
+                return true;
+            });
+
+            videoView.setOnPreparedListener(mp -> {
+                mp.setVolume(1.0f, 1.0f);
+                durationMs = mp.getDuration();
+
+                if (durationMs > 0) {
+                    status.setText(
+                            "Video ready · " + formatTime(durationMs)
+                    );
+                    exportButton.setEnabled(true);
+                    transcribeButton.setEnabled(true);
+                } else {
+                    status.setText(
+                            "Video loaded, but duration could not be read."
+                    );
+                    exportButton.setEnabled(false);
+                    transcribeButton.setEnabled(false);
+                }
+
+                mp.start();
+            });
+
+            videoView.setVideoURI(selectedUri);
+
+        } catch (Exception e) {
+            durationMs = 0;
+            exportButton.setEnabled(false);
+            transcribeButton.setEnabled(false);
+            status.setText(
+                    "Could not load video: " + e.getMessage()
+            );
         }
     }
 
