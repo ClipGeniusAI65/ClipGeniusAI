@@ -2,10 +2,6 @@
 package com.clipgenius.ai;
 
 import android.app.Activity;
-import android.graphics.SurfaceTexture;
-import android.media.MediaPlayer;
-import android.view.Surface;
-import android.view.TextureView;
 import android.content.ContentValues;
 import android.content.Intent;
 import android.media.MediaExtractor;
@@ -51,11 +47,7 @@ public class MainActivity extends Activity {
     private Uri selectedUri;
     private long durationMs = 0;
 
-    private TextureView videoTextureView;
-    private MediaPlayer previewPlayer;
-    private Surface previewSurface;
-    private boolean previewPrepared = false;
-    private boolean previewWasPlaying = false;
+    private VideoView videoView;
     private TextView status;
     private Spinner durationSpinner;
 
@@ -159,46 +151,14 @@ public class MainActivity extends Activity {
 
         youtubeCheckButton.setOnClickListener(v -> checkYoutubeLink());
 
-        videoTextureView = new TextureView(this);
-        videoTextureView.setBackgroundColor(0xFF000000);
-        videoTextureView.setSurfaceTextureListener(
-                new TextureView.SurfaceTextureListener() {
-                    @Override
-                    public void onSurfaceTextureAvailable(
-                            SurfaceTexture texture, int width, int height) {
-                        if (previewSurface != null) {
-                            previewSurface.release();
-                        }
-                        previewSurface = new Surface(texture);
-                        preparePreviewPlayer();
-                    }
-
-                    @Override
-                    public void onSurfaceTextureSizeChanged(
-                            SurfaceTexture texture, int width, int height) {
-                    }
-
-                    @Override
-                    public boolean onSurfaceTextureDestroyed(
-                            SurfaceTexture texture) {
-                        releasePreviewPlayer();
-                        if (previewSurface != null) {
-                            previewSurface.release();
-                            previewSurface = null;
-                        }
-                        return true;
-                    }
-
-                    @Override
-                    public void onSurfaceTextureUpdated(SurfaceTexture texture) {
-                    }
-                }
-        );
+        videoView = new VideoView(this);
+        videoView.setBackgroundColor(0xFF000000);
 
         LinearLayout.LayoutParams videoParams =
                 new LinearLayout.LayoutParams(-1, dp(210));
         videoParams.topMargin = dp(16);
-        root.addView(videoTextureView, videoParams);
+
+        root.addView(videoView, videoParams);
 
         TextView aiHeading =
                 text("✨ AI Clip Detection", 18, white);
@@ -433,39 +393,27 @@ public class MainActivity extends Activity {
         transcribeButton.setEnabled(false);
         status.setText("Loading video...");
 
-        releasePreviewPlayer();
-        previewWasPlaying = false;
-
-        if (videoTextureView != null && videoTextureView.isAvailable()
-                && previewSurface != null) {
-            preparePreviewPlayer();
-        } else {
-            status.setText("Video selected. Preparing preview...");
-        }
-    }
-
-
-    private void preparePreviewPlayer() {
-        if (selectedUri == null || previewSurface == null) {
-            return;
-        }
-
-        releasePreviewPlayer();
-
         try {
-            MediaPlayer player = new MediaPlayer();
-            previewPlayer = player;
-            player.setSurface(previewSurface);
-            player.setVolume(1.0f, 1.0f);
+            videoView.stopPlayback();
 
-            player.setOnPreparedListener(mp -> {
-                if (previewPlayer != mp) return;
+            videoView.setOnErrorListener((mp, what, extra) -> {
+                durationMs = 0;
+                exportButton.setEnabled(false);
+                transcribeButton.setEnabled(false);
+                status.setText(
+                        "Video playback failed. Try a standard MP4 video."
+                );
+                return true;
+            });
 
-                previewPrepared = true;
+            videoView.setOnPreparedListener(mp -> {
+                mp.setVolume(1.0f, 1.0f);
                 durationMs = mp.getDuration();
 
                 if (durationMs > 0) {
-                    status.setText("Video ready · " + formatTime(durationMs));
+                    status.setText(
+                            "Video ready · " + formatTime(durationMs)
+                    );
                     exportButton.setEnabled(true);
                     transcribeButton.setEnabled(true);
                 } else {
@@ -475,81 +423,20 @@ public class MainActivity extends Activity {
                     exportButton.setEnabled(false);
                     transcribeButton.setEnabled(false);
                 }
+
                 mp.start();
             });
 
-            player.setOnErrorListener((mp, what, extra) -> {
-                if (previewPlayer == mp) {
-                    releasePreviewPlayer();
-                    durationMs = 0;
-                    exportButton.setEnabled(false);
-                    transcribeButton.setEnabled(false);
-                    status.setText(
-                            "Video playback failed. Try a standard MP4 video."
-                    );
-                }
-                return true;
-            });
-
-            player.setDataSource(this, selectedUri);
-            player.prepareAsync();
+            videoView.setVideoURI(selectedUri);
 
         } catch (Exception e) {
-            releasePreviewPlayer();
             durationMs = 0;
             exportButton.setEnabled(false);
             transcribeButton.setEnabled(false);
-            status.setText("Could not load video: " + e.getMessage());
+            status.setText(
+                    "Could not load video: " + e.getMessage()
+            );
         }
-    }
-
-    private void releasePreviewPlayer() {
-        previewPrepared = false;
-        if (previewPlayer != null) {
-            try {
-                previewPlayer.setOnPreparedListener(null);
-                previewPlayer.setOnErrorListener(null);
-                previewPlayer.reset();
-                previewPlayer.release();
-            } catch (Exception ignored) {
-            }
-            previewPlayer = null;
-        }
-    }
-
-    @Override
-    protected void onPause() {
-        if (previewPlayer != null && previewPrepared) {
-            try {
-                previewWasPlaying = previewPlayer.isPlaying();
-                if (previewWasPlaying) previewPlayer.pause();
-            } catch (Exception ignored) {
-                previewWasPlaying = false;
-            }
-        }
-        super.onPause();
-    }
-
-    @Override
-    protected void onResume() {
-        super.onResume();
-        if (previewWasPlaying && previewPlayer != null && previewPrepared) {
-            try {
-                previewPlayer.start();
-            } catch (Exception ignored) {
-            }
-        }
-        previewWasPlaying = false;
-    }
-
-    @Override
-    protected void onDestroy() {
-        releasePreviewPlayer();
-        if (previewSurface != null) {
-            previewSurface.release();
-            previewSurface = null;
-        }
-        super.onDestroy();
     }
 
     private String formatTime(long ms) {
